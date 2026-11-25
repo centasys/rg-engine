@@ -1,0 +1,142 @@
+# Release Governance step template.
+#
+# Security rules (enforced by pipeline/test/template.test.ts):
+#  * Parameters reach the engine ONLY through `env:`. They are never expanded into script text
+#    (review C1), and scripts contain no `${{ }}` and no `$( )` (macro or command substitution).
+#  * `overridePolicy`, `engineVersion` and BOTH service connection names are set by the admin-owned
+#    pipeline file in a protected branch. The example pipeline must NOT expose them as runtime
+#    parameters, or a requester could grant themselves overrides or choose another identity.
+#  * The engine is pinned to an exact version, so customers can review and lock it.
+#  * System.AccessToken is mapped only on the engine step.
+#
+# TWO service connections (docs/04 section 11, Q-2):
+#  * identityServiceConnection: an Azure Resource Manager connection (workload identity federation)
+#    whose app registration has NO Azure permissions. Its token proves the organization to the
+#    licensing portal. Anyone who obtained that token could only sign in as an identity that can do nothing.
+#  * signingServiceConnection: the identity that may sign on ONE Key Vault key and write ONE evidence
+#    container. Its token is NEVER sent to the portal.
+# DRYRUN needs neither. Leave both empty and the engine runs without Azure sign-in.
+parameters:
+  - name: mode
+    type: string
+    values: [DRYRUN, BUNDLE, ROLLBACK, TAG]
+  - name: engineVersion
+    type: string
+  - name: identityServiceConnection
+    type: string
+    default: ''
+  - name: signingServiceConnection
+    type: string
+    default: ''
+  - name: sourceBranch
+    type: string
+  - name: targetBranch
+    type: string
+  - name: baseBranch
+    type: string
+    default: ''
+  - name: prIds
+    type: string
+    default: ''
+  - name: version
+    type: string
+    default: ''
+  - name: releasePrId
+    type: string
+    default: ''
+  - name: overrides
+    type: string
+    default: ''
+  - name: overridePolicy
+    type: string
+    default: deny
+    values: [deny, allow, require-second-approver]
+
+steps:
+  - checkout: self
+    fetchDepth: 0
+    persistCredentials: false
+
+  - task: UseNode@1
+    displayName: Use Node 20
+    inputs:
+      version: 20.x
+
+  - ${{ if ne(parameters.identityServiceConnection, '') }}:
+    - task: AzureCLI@2
+      displayName: Prove the organization to the licensing portal
+      inputs:
+        azureSubscription: ${{ parameters.identityServiceConnection }}
+        scriptType: bash
+        scriptLocation: inlineScript
+        addSpnToEnvironment: true
+        inlineScript: |
+          set -euo pipefail
+          if [ -z "${idToken:-}" ]; then
+            echo "The identity connection did not provide a token" >&2
+            exit 2
+          fi
+          echo "##vso[task.setvariable variable=RG_IDENTITY_TOKEN;issecret=true]${idToken}"
+
+  - ${{ if ne(parameters.signingServiceConnection, '') }}:
+    - task: AzureCLI@2
+      displayName: Release Governance (${{ parameters.mode }})
+      inputs:
+        azureSubscription: ${{ parameters.signingServiceConnection }}
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -euo pipefail
+          if ! [[ "$RG_ENGINE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "engineVersion must be an exact x.y.z version" >&2
+            exit 2
+          fi
+          mkdir -p "$RG_OUTPUT_DIR"
+          npx --yes --package "@centasys/rg-engine@${RG_ENGINE_VERSION}" rg-engine run
+      env:
+        RG_ENGINE_VERSION: ${{ parameters.engineVersion }}
+        RG_MODE: ${{ parameters.mode }}
+        RG_SOURCE_BRANCH: ${{ parameters.sourceBranch }}
+        RG_TARGET_BRANCH: ${{ parameters.targetBranch }}
+        RG_BASE_BRANCH: ${{ parameters.baseBranch }}
+        RG_PR_IDS: ${{ parameters.prIds }}
+        RG_VERSION: ${{ parameters.version }}
+        RG_RELEASE_PR_ID: ${{ parameters.releasePrId }}
+        RG_OVERRIDES: ${{ parameters.overrides }}
+        RG_OVERRIDE_POLICY: ${{ parameters.overridePolicy }}
+        RG_REPO_DIR: $(Build.SourcesDirectory)
+        RG_OUTPUT_DIR: $(Build.ArtifactStagingDirectory)/rg-output
+        RG_IDENTITY_TOKEN: $(RG_IDENTITY_TOKEN)
+        SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+  - ${{ else }}:
+    - bash: |
+        set -euo pipefail
+        if ! [[ "$RG_ENGINE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "engineVersion must be an exact x.y.z version" >&2
+          exit 2
+        fi
+        mkdir -p "$RG_OUTPUT_DIR"
+        npx --yes --package "@centasys/rg-engine@${RG_ENGINE_VERSION}" rg-engine run
+      displayName: Release Governance (${{ parameters.mode }})
+      env:
+        RG_ENGINE_VERSION: ${{ parameters.engineVersion }}
+        RG_MODE: ${{ parameters.mode }}
+        RG_SOURCE_BRANCH: ${{ parameters.sourceBranch }}
+        RG_TARGET_BRANCH: ${{ parameters.targetBranch }}
+        RG_BASE_BRANCH: ${{ parameters.baseBranch }}
+        RG_PR_IDS: ${{ parameters.prIds }}
+        RG_VERSION: ${{ parameters.version }}
+        RG_RELEASE_PR_ID: ${{ parameters.releasePrId }}
+        RG_OVERRIDES: ${{ parameters.overrides }}
+        RG_OVERRIDE_POLICY: ${{ parameters.overridePolicy }}
+        RG_REPO_DIR: $(Build.SourcesDirectory)
+        RG_OUTPUT_DIR: $(Build.ArtifactStagingDirectory)/rg-output
+        RG_IDENTITY_TOKEN: $(RG_IDENTITY_TOKEN)
+        SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+  - task: PublishPipelineArtifact@1
+    displayName: Publish evidence output
+    condition: always()
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/rg-output
+      artifact: rg-output

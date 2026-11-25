@@ -1,0 +1,63 @@
+# Example governance pipeline. Copy into the customer's repo and protect the file with branch
+# policy / required reviewers: whoever can edit it controls overridePolicy, the engine version and
+# which Azure identities are used.
+trigger: none
+pr: none
+
+parameters:
+  # Runtime parameters: what the hub (or a person) may choose at queue time. IDs and names only.
+  - name: mode
+    type: string
+    default: DRYRUN
+    values: [DRYRUN, BUNDLE, ROLLBACK, TAG]
+  - name: sourceBranch
+    type: string
+  - name: targetBranch
+    type: string
+  - name: baseBranch
+    type: string
+    default: ''
+  - name: prIds
+    type: string
+    default: ''
+  - name: version
+    type: string
+    default: ''
+  - name: releasePrId
+    type: string
+    default: ''
+  - name: overrides
+    type: string
+    default: ''
+
+# Customer-specific engine settings. Admin-controlled: defined here, in the protected file, and not
+# settable at queue time. Replace every placeholder; the engine refuses to run BUNDLE until they are real.
+variables:
+  RG_PORTAL_URL: https://portal.example.com
+  # Public key that verifies the portal's license claims, committed in this repository (pinned at onboarding).
+  RG_PORTAL_PUBLIC_KEY_FILE: $(Build.SourcesDirectory)/.release-governance/portal-public-key.pem
+  # The versioned Key Vault key URL and the immutable evidence container (from the customer Bicep module).
+  RG_SIGNING_KEY_URL: https://REPLACE-ME.vault.azure.net/keys/rg-signing/REPLACE-VERSION
+  RG_EVIDENCE_CONTAINER_URL: https://REPLACEME.blob.core.windows.net/evidence
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - template: templates/rg-run.yml
+    parameters:
+      mode: ${{ parameters.mode }}
+      sourceBranch: ${{ parameters.sourceBranch }}
+      targetBranch: ${{ parameters.targetBranch }}
+      baseBranch: ${{ parameters.baseBranch }}
+      prIds: ${{ parameters.prIds }}
+      version: ${{ parameters.version }}
+      releasePrId: ${{ parameters.releasePrId }}
+      overrides: ${{ parameters.overrides }}
+      # Admin-controlled, NOT runtime parameters above.
+      engineVersion: '0.1.0'
+      overridePolicy: deny
+      # A connection whose app registration holds NO Azure permissions: its token proves the organization to the portal.
+      identityServiceConnection: ''
+      # The identity allowed to sign on one Key Vault key and write one evidence container.
+      signingServiceConnection: ''

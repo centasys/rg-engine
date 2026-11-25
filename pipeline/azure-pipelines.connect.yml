@@ -1,0 +1,49 @@
+# ONE-TIME pipeline: connects THIS Azure DevOps organization to your Release Governance subscription.
+#
+# Before the first run:
+#  1. Create the identity-proof service connection (Azure Resource Manager, workload identity
+#     federation, an app registration with NO Azure permissions) and put its NAME below.
+#  2. Edit this pipeline in Azure DevOps -> Variables -> New variable: name RG_ACTIVATION_KEY, paste the
+#     activation key from your subscription page, tick "Keep this value secret".
+#  3. Run it once. After "OK: this organization is now connected", delete the RG_ACTIVATION_KEY variable.
+#
+# The licensing service learns which organization this is from the identity token, never from anything
+# typed here. The activation key is the authority to connect. Keep this file in a protected branch.
+trigger: none
+pr: none
+
+variables:
+  RG_PORTAL_URL: https://portal.example.com
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: UseNode@1
+    displayName: Use Node 20
+    inputs:
+      version: 20.x
+
+  - task: AzureCLI@2
+    displayName: Prove the organization to the licensing portal
+    inputs:
+      azureSubscription: REPLACE-WITH-IDENTITY-CONNECTION-NAME
+      scriptType: bash
+      scriptLocation: inlineScript
+      addSpnToEnvironment: true
+      inlineScript: |
+        set -euo pipefail
+        if [ -z "${idToken:-}" ]; then
+          echo "The identity connection did not provide a token" >&2
+          exit 2
+        fi
+        echo "##vso[task.setvariable variable=RG_IDENTITY_TOKEN;issecret=true]${idToken}"
+
+  - bash: |
+      set -euo pipefail
+      npx --yes --package "@centasys/rg-engine@0.1.0" rg-engine bind
+    displayName: Connect this organization
+    env:
+      RG_PORTAL_URL: $(RG_PORTAL_URL)
+      RG_IDENTITY_TOKEN: $(RG_IDENTITY_TOKEN)
+      RG_ACTIVATION_KEY: $(RG_ACTIVATION_KEY)

@@ -1,0 +1,26 @@
+{
+  "name": "@rg/engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "rg-engine": "dist/cli.js"
+  },
+  "scripts": {
+    "prebuild": "pnpm --filter @rg/license-claim build",
+    "build": "tsc -p .",
+    "pretypecheck": "pnpm --filter @rg/license-claim build",
+    "typecheck": "tsc -p . --noEmit",
+    "pack:sandbox": "node scripts/pack.mjs --version 0.1.0 --allow-missing-license && cd pack && npm pack",
+    "pretest": "pnpm --filter @rg/license-claim build",
+    "test": "tsc -p . && vitest run"
+  },
+  "dependencies": {
+    "@rg/license-claim": "workspace:*",
+    "@rg/product-config": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.21.5",
+    "yaml": "^2.9.1"
+  }
+}

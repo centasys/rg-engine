@@ -1,0 +1,39 @@
+# Publishes @centasys/rg-engine to npm when a version tag is pushed, for example v0.1.0.
+#
+# Uses npm TRUSTED PUBLISHING: GitHub proves to npm which repository and workflow this is, so there is
+# no npm token stored anywhere. Provenance is generated automatically for a public repository.
+# One-time setup on npmjs.com, package @centasys/rg-engine, Settings, Trusted publisher:
+#   organization or user: centasys    repository: rg-engine    workflow filename: publish.yml
+# (npm expires that setting if the first publish does not happen within 2 days.)
+#
+# The package step REFUSES to run until pipeline/LICENSE.md exists (legal review, decision D-10).
+name: publish
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: read
+  id-token: write # required for trusted publishing and provenance
+jobs:
+  publish:
+    runs-on: ubuntu-latest # trusted publishing needs a GitHub-hosted runner
+    steps:
+      - uses: actions/checkout@v4 # (verify version)
+      - uses: pnpm/action-setup@v4 # (verify version)
+      - uses: actions/setup-node@v4 # (verify version)
+        with:
+          node-version: 24 # npm 11.5.1 or newer is needed for trusted publishing
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      - name: Package
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#v}"
+          node pipeline/scripts/pack.mjs --version "$VERSION" --repository "https://github.com/centasys/rg-engine"
+      - name: Publish with provenance
+        working-directory: pipeline/pack
+        run: npm publish --access public --provenance
