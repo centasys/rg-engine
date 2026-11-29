@@ -5,13 +5,20 @@
 //   node scripts/pack.mjs --version 0.1.0 [--repository https://github.com/<owner>/<repo>] [--allow-missing-license]
 //   cd pack && npm pack            (creates centasys-rg-engine-0.1.0.tgz)
 //
-// Publishing is done only by the CI workflow, never from a laptop (npm provenance, doc 12).
+// Publishing is normally done by the CI workflow (npm provenance, doc 12). The very first version may be published
+// from a laptop, because npm trusted publishing can be configured only on a package that already exists.
 import { build } from "esbuild";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const argv = process.argv.slice(2);
+// Every path below is relative to the pipeline folder, so the packer works from any folder. A --license path
+// given by the caller is resolved against where the caller is, before the move.
+const licenseArgIndex = argv.indexOf("--license");
+const licenseArg = licenseArgIndex >= 0 && argv[licenseArgIndex + 1] ? resolve(argv[licenseArgIndex + 1]) : undefined;
+process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
 const version = opt("version");
 if (!version || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
@@ -28,6 +35,7 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
 const result = await build({
+  absWorkingDir: process.cwd(), // esbuild notes the folder when it loads, which is before the move above
   entryPoints: ["src/cli.ts"],
   bundle: true,
   platform: "node",
@@ -51,8 +59,7 @@ if (bad.length > 0) {
 }
 
 let license = "UNLICENSED";
-const licenseFlag = argv.indexOf("--license");
-const licenseFile = licenseFlag >= 0 && argv[licenseFlag + 1] ? argv[licenseFlag + 1] : "LICENSE.md";
+const licenseFile = licenseArg ?? "LICENSE.md";
 if (existsSync(licenseFile)) {
   cpSync(licenseFile, join(out, "LICENSE.md"));
   license = "SEE LICENSE IN LICENSE.md";
