@@ -44,4 +44,4 @@ A release is made by pushing a tag such as `v0.1.0`. The `publish` workflow buil
 Please use GitHub's **Report a vulnerability** (the Security tab of this repository) rather than a public issue. See [SECURITY.md](SECURITY.md).
 
 ## Licence
-Licence terms are being finalised and will be added to this repository. Until they are, all rights are reserved. Using the product requires a Release Governance subscription.
+This is source-available software, not open source. You may read, audit and build it to check what it does. Using it to run releases requires a Release Governance subscription. See [pipeline/LICENSE.md](pipeline/LICENSE.md).

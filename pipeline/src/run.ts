@@ -12,12 +12,15 @@ import { canonicalize, validateManifest, type Manifest } from "./manifest.js";
 import type { EvidenceStore } from "./blobstore.js";
 import { buildPlan } from "./plan.js";
 import { renderDryRunSummary } from "./summary.js";
+import { alreadyInTarget, earlierText, findEarlierReleases, type EarlierRelease } from "./earlier.js";
 import { releaseDescription, type Publisher } from "./publish.js";
 import { resolveReleaseCommits, ResolveError } from "./rollback.js";
 import { signDetached, verifyDetached, type Signer } from "./sign.js";
 import { buildReleaseNotes, createReleaseTag, TagError } from "./tag.js";
 
-export const ENGINE_VERSION = "0.0.0";
+/** Replaced with the package version by `scripts/pack.mjs` (esbuild define); "0.0.0" only in a development run. */
+declare const __RG_ENGINE_VERSION__: string | undefined;
+export const ENGINE_VERSION: string = typeof __RG_ENGINE_VERSION__ === "string" ? __RG_ENGINE_VERSION__ : "0.0.0";
 
 /** Fail-closed refusal. The message is safe to print (no tokens, no evidence). */
 export class RunBlocked extends Error {}
@@ -67,6 +70,24 @@ function mustResolve(repo: string, branch: string): string {
   return sha;
 }
 
+/** Hard stop: a change the starting branch already has cannot be released again (see earlier.ts). */
+function refuseIfAlreadyIn(deps: Deps, evidence: PrEvidence[], tip: string, branch: string): void {
+  const dup = alreadyInTarget(deps.repo, evidence, tip);
+  if (dup.length > 0) {
+    throw new RunBlocked(
+      `pull request(s) ${dup.map((n) => `#${n}`).join(", ")} already in ${branch}. A release can only carry changes its starting branch does not have yet: choose other pull requests, or another release or base branch.`,
+    );
+  }
+}
+
+/** Advisory: shows as a warning on the run (the run still succeeds) and is kept in the release PR description. */
+function warnEarlier(earlier: { found: EarlierRelease[]; checked: boolean }): string[] {
+  const lines = earlier.found.map(earlierText);
+  if (!earlier.checked) lines.push("Could not check whether these pull requests were bundled by an earlier release.");
+  for (const l of lines) console.log(`##vso[task.logissue type=warning]${l}`);
+  return lines;
+}
+
 async function collectAll(deps: Deps, prIds: number[]): Promise<PrEvidence[]> {
   const out: PrEvidence[] = [];
   for (const id of prIds) out.push(await collectPrEvidence(deps.client, deps.repoId, id));
@@ -106,7 +127,7 @@ async function finalize(deps: Deps, base: string, bytes: string, jws: string): P
 /** Pushes the work branch with the signed manifest and opens the (non-auto-complete) PR. */
 async function publishPr(
   deps: Deps,
-  a: { kind: "release" | "rollback"; branch: string; target: string; base: string; bytes: string; jws: string; prs: number[]; sod: string; licenseMode: string; reason?: string },
+  a: { kind: "release" | "rollback"; branch: string; target: string; base: string; bytes: string; jws: string; prs: number[]; sod: string; licenseMode: string; reason?: string; warnings?: string[] },
 ): Promise<string[]> {
   if (!deps.publisher) return [];
   const dir = `release-manifests/build-${deps.run.buildId}`;
@@ -117,6 +138,7 @@ async function publishPr(
     description: releaseDescription({
       kind: a.kind, target: a.target, buildId: deps.run.buildId, prs: a.prs, sod: a.sod, licenseMode: a.licenseMode,
       manifestSha256: createHash("sha256").update(a.bytes).digest("hex"), ...(a.reason ? { reason: a.reason } : {}),
+      ...(a.warnings?.length ? { warnings: a.warnings } : {}),
     }),
     files: [
       { path: `${dir}/${a.base}.json`, content: a.bytes },
@@ -269,18 +291,24 @@ async function dryRun(inputs: Inputs, deps: Deps) {
   const sourceTip = mustResolve(deps.repo, inputs.sourceBranch);
   const targetTip = resolveRef(deps.repo, inputs.targetBranch) ?? mustResolve(deps.repo, inputs.baseBranch);
   const evidence = await collectAll(deps, inputs.prIds);
+  refuseIfAlreadyIn(deps, evidence, targetTip, resolveRef(deps.repo, inputs.targetBranch) ? inputs.targetBranch : inputs.baseBranch);
+  const earlier = await findEarlierReleases(deps.client, deps.repoId, inputs.prIds);
+  warnEarlier(earlier);
   const plan = buildPlan(deps.repo, sourceTip, targetTip, evidence.map((e) => e.sourceCommit));
   const forecast = forecastAll(deps.repo, targetTip, plan.map((p) => p.sourceCommit));
   const l2 = forecastSequence(deps.repo, targetTip, plan);
+  // Predict the BUNDLE separation-of-duties refusal (it is never overridable), so a dry run does not look clean.
+  const sodFailing = evidence.filter((e) => sodCheck(deps.run.requestedById, e.approvals) === "fail").map((e) => e.pr);
   const report = {
     schema: "rg-dryrun/1",
+    sodFailing,
     targetTip: forecast.targetTip,
     order: plan.map((p) => p.sourceCommit),
     results: forecast.results,
     cumulative: l2,
     findings: evidence.map((e) => ({ pr: e.pr, findings: e.findings })),
   };
-  const summary = renderDryRunSummary({ evidence, order: report.order, results: forecast.results, cumulative: l2, targetTip: forecast.targetTip });
+  const summary = renderDryRunSummary({ evidence, order: report.order, results: forecast.results, cumulative: l2, targetTip: forecast.targetTip, sodFailing, earlier: earlier.found, earlierChecked: earlier.checked });
   return { files: [write(deps, "dryrun.json", canonicalize(report)), write(deps, "summary.md", summary)] };
 }
 
@@ -308,6 +336,8 @@ async function bundleRun(inputs: Inputs, deps: Deps) {
   const sourceTip = mustResolve(deps.repo, inputs.sourceBranch);
   const baseTip = mustResolve(deps.repo, inputs.baseBranch);
   const targetTip = resolveRef(deps.repo, inputs.targetBranch) ?? baseTip;
+  refuseIfAlreadyIn(deps, evidence, targetTip, resolveRef(deps.repo, inputs.targetBranch) ? inputs.targetBranch : inputs.baseBranch);
+  const warnings = warnEarlier(await findEarlierReleases(deps.client, deps.repoId, inputs.prIds));
   const plan = buildPlan(deps.repo, sourceTip, targetTip, evidence.map((e) => e.sourceCommit));
   const started = deps.now().toISOString();
   let result;
@@ -362,7 +392,7 @@ async function bundleRun(inputs: Inputs, deps: Deps) {
   const files = await finalize(deps, "manifest", bytes, jws);
   files.push(...(await publishPr(deps, {
     kind: "release", branch: `rg/work/${deps.run.buildId}`, target: inputs.targetBranch, base: "manifest",
-    bytes, jws, prs: plan.map((p) => evidence.find((x) => x.sourceCommit === p.sourceCommit)!.pr), sod, licenseMode: lic.mode,
+    bytes, jws, prs: plan.map((p) => evidence.find((x) => x.sourceCommit === p.sourceCommit)!.pr), sod, licenseMode: lic.mode, warnings,
   })));
   return { files };
 }

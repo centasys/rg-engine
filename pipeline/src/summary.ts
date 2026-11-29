@@ -1,4 +1,5 @@
 import type { PrEvidence } from "./evidence.js";
+import type { EarlierRelease } from "./earlier.js";
 import type { ForecastResult } from "./forecast.js";
 
 /**
@@ -18,6 +19,12 @@ export interface DryRunReport {
     suggestedDeselect?: string[];
   };
   targetTip: string;
+  /** PRs whose only approver is the person who started this run: a real BUNDLE refuses them and no override can change that. */
+  sodFailing?: number[];
+  /** Selected PRs that an earlier release PR already bundled (a warning, not a refusal). */
+  earlier?: EarlierRelease[];
+  /** False when the list of earlier releases could not be read, so the summary does not claim there are none. */
+  earlierChecked?: boolean;
 }
 
 /** Neutralises markdown and HTML metacharacters and line breaks. */
@@ -45,12 +52,30 @@ export function renderDryRunSummary(r: DryRunReport): string {
   const lines: string[] = ["# Release Governance: dry run", "", "Nothing was changed. This is a prediction, and the real run checks everything again.", ""];
 
   lines.push("## Evidence", "");
-  if (blocked.length === 0) lines.push(`All ${r.evidence.length} pull request(s) have approval and a linked work item.`, "");
-  else lines.push(`${blocked.length} of ${r.evidence.length} pull request(s) need attention. A real run would need an accepted override for each finding.`, "");
+  if (blocked.length === 0 && (r.sodFailing ?? []).length === 0) lines.push(`All ${r.evidence.length} pull request(s) have approval and a linked work item.`, "");
+  else {
+    const n = new Set([...blocked.map((e) => e.pr), ...(r.sodFailing ?? [])]).size;
+    lines.push(`${n} of ${r.evidence.length} pull request(s) need attention.${blocked.length > 0 ? " A real run would need an accepted override for each finding." : ""}`, "");
+  }
+  const sod = new Set(r.sodFailing ?? []);
+  if (sod.size > 0) {
+    lines.push(
+      `**A real run would be refused:** ${[...sod].map((p) => `#${p}`).join(", ")} ${sod.size === 1 ? "has" : "have"} no approval from anyone except the person who started this run (separation of duties). No override can change that: another person must approve, or someone else must start the run.`,
+      "",
+    );
+  }
   lines.push("| PR | Findings |", "|---|---|");
   for (const e of r.evidence) {
-    const f = e.findings.length === 0 ? "none" : e.findings.map((x) => FINDING_TEXT[x.code] ?? md(x.code)).join("; ");
-    lines.push(`| #${e.pr} | ${f} |`);
+    const f = [...e.findings.map((x) => FINDING_TEXT[x.code] ?? md(x.code)), ...(sod.has(e.pr) ? ["only the requester approved (separation of duties)"] : [])];
+    lines.push(`| #${e.pr} | ${f.length === 0 ? "none" : f.join("; ")} |`);
+  }
+
+  const earlier = r.earlier ?? [];
+  if (earlier.length > 0 || r.earlierChecked === false) {
+    lines.push("", "## Already released before?", "");
+    if (r.earlierChecked === false) lines.push("Could not check whether these pull requests were bundled by an earlier release.");
+    else lines.push("A warning, not a refusal. Release only if this is intended (for example a fix going to a second release line).", "");
+    for (const e of earlier) lines.push(`* #${e.pr}: bundled by release pull request #${e.releasePr} into ${md(e.target)} (${e.state === "completed" ? "completed" : "still open"}).`);
   }
 
   lines.push("", "## Merge forecast", "", `Order: ${r.order.map((c) => `#${prOf.get(c) ?? "?"}`).join(", ")}`, "");

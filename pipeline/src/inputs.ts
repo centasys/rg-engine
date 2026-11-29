@@ -65,11 +65,25 @@ function assertPath(v: string | undefined, name: string): string {
 }
 
 /**
+ * Azure DevOps requires a value for every runtime parameter, and an empty string does not count. The pipeline templates
+ * therefore default the optional ones to "-", which is not a valid branch, PR list, version, PR number or JSON document,
+ * so it can never be mistaken for real input. It is read here as "not set".
+ */
+export const NOT_SET = "-";
+const OPTIONAL = ["RG_BASE_BRANCH", "RG_PR_IDS", "RG_VERSION", "RG_RELEASE_PR_ID", "RG_OVERRIDES"] as const;
+function withoutNotSet(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const out = { ...env };
+  for (const k of OPTIONAL) if (out[k]?.trim() === NOT_SET) out[k] = "";
+  return out;
+}
+
+/**
  * Review C1/C8: every pipeline parameter arrives through environment variables and is parsed here.
  * The hub sends IDs only (B1): there is no field for approvers, titles or work items.
  * Error messages never echo the offending value.
  */
-export function parseInputs(env: Record<string, string | undefined>): Inputs {
+export function parseInputs(rawEnv: Record<string, string | undefined>): Inputs {
+  const env = withoutNotSet(rawEnv);
   const mode = env.RG_MODE as Mode;
   if (!MODES.includes(mode)) throw new InputError("RG_MODE must be one of " + MODES.join(", "));
   const sourceBranch = assertValidBranchName(env.RG_SOURCE_BRANCH ?? "");

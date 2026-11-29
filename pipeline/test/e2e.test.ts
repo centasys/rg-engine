@@ -329,6 +329,44 @@ describe("DRYRUN", () => {
   });
 });
 
+describe("a PR that was already released", () => {
+  /** The engine never touches the release branch: the cherry-picked copies arrive when the release PR is completed (merge commit). */
+  const completeReleasePr = () => {
+    fx.git("checkout", "-q", "release/v1");
+    fx.git("merge", "--no-ff", "-q", "-m", "complete release PR", "rg/work/55");
+  };
+  it("a second BUNDLE into the same release branch is refused in terms of PR numbers, before anything is changed", async () => {
+    const { deps, inputs } = scenario();
+    await runEngine(inputs, deps);
+    completeReleasePr();
+    const second = { ...inputs, prIds: [1] };
+    const err = await runEngine(second, { ...deps, run: { ...deps.run, buildId: 56 } }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(RunBlocked);
+    expect((err as Error).message).toContain("pull request(s) #1 already in release/v1");
+    expect(execFileSync("git", ["branch", "--list", "rg/work/56"], { cwd: fx.dir, encoding: "utf8" })).toBe("");
+  });
+  it("a DRYRUN of PRs the release branch already has is refused the same way", async () => {
+    const { deps, inputs } = scenario();
+    await runEngine(inputs, deps);
+    completeReleasePr();
+    const dry = parseInputs({ RG_MODE: "DRYRUN", RG_SOURCE_BRANCH: "dev", RG_TARGET_BRANCH: "release/v1", RG_PR_IDS: "1,2" });
+    await expect(runEngine(dry, deps)).rejects.toThrow("#1, #2 already in release/v1");
+  });
+  it("a PR an earlier release PR bundled elsewhere is only a warning: the run still succeeds and the summary says so", async () => {
+    const { deps } = scenario();
+    const earlierPr = { pullRequestId: 30, status: "completed", sourceRefName: "refs/heads/rg/work/9", targetRefName: "refs/heads/release/old",
+      description: "Release bundle for x.\n\nPull requests: !1" };
+    const base = deps.client as unknown as { get: AdoClient["get"] };
+    const patched = Object.assign(Object.create(deps.client), {
+      get: (path: string, q?: Record<string, string | number>, v?: string) =>
+        path.endsWith("/pullrequests") ? Promise.resolve({ value: [earlierPr] }) : base.get.call(deps.client, path, q, v),
+    });
+    const dry = parseInputs({ RG_MODE: "DRYRUN", RG_SOURCE_BRANCH: "dev", RG_TARGET_BRANCH: "release/new", RG_BASE_BRANCH: "main", RG_PR_IDS: "1,2" });
+    const { files } = await runEngine(dry, { ...deps, client: patched });
+    expect(readFileSync(files[1]!, "utf8")).toContain("* #1: bundled by release pull request #30 into release/old (completed).");
+  });
+});
+
 describe("signature self-check and immutable evidence storage", () => {
   const memStore = () => {
     const puts: Array<{ name: string; content: string; type: string }> = [];
@@ -405,6 +443,8 @@ describe("F-3: push the work branch and open the release PR", () => {
     for (const it of m.items) expect(() => bareGit(bare, "merge-base", "--is-ancestor", it.releaseCommit, tip)).not.toThrow();
     expect(bareGit(bare, "rev-parse", `${tip}~1`)).toBe(m.items[1].releaseCommit);
 
+    // the first release branch is published unchanged (it is the PR's target), at the base commit
+    expect(bareGit(bare, "rev-parse", "release/v1")).toBe(fx.git("rev-parse", "main"));
     expect(posts).toHaveLength(1);
     expect(posts[0]!.url).toContain("/git/repositories/repo-id/pullrequests");
     const body = posts[0]!.body;

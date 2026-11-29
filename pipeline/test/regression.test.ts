@@ -17,6 +17,32 @@ function setup() {
   return fx;
 }
 
+describe("Azure DevOps checkout: only the current branch is local, the rest are origin/* (found in the sandbox, 2026-11-28)", () => {
+  it("creates the release branch from origin/<base> and bundles, when <base> has no local branch", () => {
+    setup();
+    fx.write("a.txt", "a1\n");
+    const c1 = fx.commit("pr1");
+    const plan = buildPlan(fx.dir, "dev", "main", [c1]);
+    fx.git("update-ref", "refs/remotes/origin/main", "main");
+    fx.git("branch", "-D", "main"); // we are on dev: main now exists only as origin/main
+    const res = bundle(fx.dir, { baseRef: "main", releaseBranch: "release/v1", workBranch: "work/1", plan });
+    expect(res.map).toHaveLength(1);
+    expect(fx.git("rev-parse", "--abbrev-ref", "HEAD")).toBe("work/1");
+  });
+  it("starts from an existing remote-only release branch instead of recreating it from the base", () => {
+    setup();
+    const releaseTip = fx.git("rev-parse", "main");
+    fx.write("a.txt", "a1\n");
+    const c1 = fx.commit("pr1");
+    const plan = buildPlan(fx.dir, "dev", "main", [c1]);
+    fx.git("update-ref", "refs/remotes/origin/release/v1", releaseTip);
+    fx.git("update-ref", "refs/remotes/origin/main", releaseTip);
+    fx.git("branch", "-D", "main");
+    bundle(fx.dir, { baseRef: "main", releaseBranch: "release/v1", workBranch: "work/1", plan });
+    expect(fx.git("rev-parse", "work/1~1")).toBe(releaseTip);
+  });
+});
+
 describe("C4: order by topology, not by time", () => {
   it("restores commit order even when the selection is reversed and dates are shuffled", () => {
     setup();

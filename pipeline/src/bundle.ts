@@ -17,6 +17,18 @@ export interface BundleResult {
 }
 
 /**
+ * An Azure DevOps checkout has ONE local branch (the one the pipeline runs from); every other branch exists only as
+ * refs/remotes/origin/<name>. Resolve a branch name (or a commit) from either place, to a commit id.
+ */
+function resolveCommit(repo: string, name: string): string | null {
+  for (const ref of [`refs/heads/${name}`, `refs/remotes/origin/${name}`, name]) {
+    const sha = git(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { allowFail: true });
+    if (sha) return sha;
+  }
+  return null;
+}
+
+/**
  * Review C9: the release branch is created from the base and is NOT pushed to or modified here.
  * All work happens on a separate work branch that the release PR is opened from.
  * `branchExists` determines whether the release branch is created from `baseRef`.
@@ -25,10 +37,15 @@ export function bundle(
   repo: string,
   opts: { baseRef: string; releaseBranch: string; workBranch: string; plan: PlanItem[] },
 ): BundleResult {
-  const exists = git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${opts.releaseBranch}`], {
-    allowFail: true,
-  });
-  if (!exists) git(repo, ["branch", opts.releaseBranch, opts.baseRef]);
+  // An existing release branch (local or on the remote) is the starting point; otherwise it is created from the base.
+  const start =
+    git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${opts.releaseBranch}^{commit}`], { allowFail: true }) ||
+    git(repo, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${opts.releaseBranch}^{commit}`], { allowFail: true }) ||
+    resolveCommit(repo, opts.baseRef);
+  if (!start) throw new Error(`neither release branch ${opts.releaseBranch} nor base ${opts.baseRef} exists`);
+  if (!git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${opts.releaseBranch}`], { allowFail: true })) {
+    git(repo, ["branch", opts.releaseBranch, start]);
+  }
   git(repo, ["checkout", "-q", "-b", opts.workBranch, opts.releaseBranch]);
 
   const map: BundleResult["map"] = [];
@@ -58,7 +75,9 @@ export function rollback(
   /** `releaseBranch` may be a branch name or a commit SHA to start from. */
   opts: { releaseBranch: string; workBranch: string; map: BundleResult["map"] },
 ): { headCommit: string; reverts: Array<{ release: string; revert: string }> } {
-  git(repo, ["checkout", "-q", "-b", opts.workBranch, opts.releaseBranch]);
+  const start = resolveCommit(repo, opts.releaseBranch);
+  if (!start) throw new Error(`release branch ${opts.releaseBranch} not found`);
+  git(repo, ["checkout", "-q", "-b", opts.workBranch, start]);
   const reverts: Array<{ release: string; revert: string }> = [];
   for (const { release } of [...opts.map].reverse()) {
     try {

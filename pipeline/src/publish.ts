@@ -55,6 +55,11 @@ export function adoPublisher(opts: { repo: string; repoId: string; client: AdoCl
         GIT_CONFIG_KEY_0: "http.extraheader",
         GIT_CONFIG_VALUE_0: `AUTHORIZATION: bearer ${opts.token}`,
       };
+      // A pull request needs its target on the server. A first release branch exists only locally (created from the base,
+      // with no change of its own), so publish it, unchanged, before the work branch. An existing one is never touched.
+      const onServer = git(opts.repo, ["ls-remote", "--heads", remote, `refs/heads/${req.targetBranch}`], { env });
+      const local = git(opts.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${req.targetBranch}`], { allowFail: true });
+      if (!onServer && local) git(opts.repo, ["push", remote, `refs/heads/${req.targetBranch}:refs/heads/${req.targetBranch}`], { env });
       git(opts.repo, ["push", remote, `refs/heads/${req.workBranch}:refs/heads/${req.workBranch}`], { env });
 
       const pr = await opts.client.post<{ pullRequestId?: number }>(`git/repositories/${encodeURIComponent(opts.repoId)}/pullrequests`, {
@@ -79,6 +84,8 @@ export function releaseDescription(opts: {
   licenseMode: string;
   manifestSha256: string;
   reason?: string;
+  /** Advisory notes (for example a pull request an earlier release already bundled). Kept for the reviewer and the auditor. */
+  warnings?: string[];
 }): string {
   const lines = [
     opts.kind === "release" ? `Release bundle for \`${opts.target}\` (build ${opts.buildId}).` : `Rollback for \`${opts.target}\` (build ${opts.buildId}).`,
@@ -88,6 +95,7 @@ export function releaseDescription(opts: {
     `License mode: ${opts.licenseMode}`,
     `Manifest sha256: ${opts.manifestSha256}`,
     ...(opts.reason ? ["", `Reason: ${opts.reason}`] : []),
+    ...(opts.warnings?.length ? ["", "Warnings:", ...opts.warnings.map((w) => `* ${w}`)] : []),
     "",
     "The signed manifest is committed on this branch under `release-manifests/`.",
     "**Complete this PR with a merge commit or a rebase, NOT squash.** Squashing replaces the original commits, so a single change could no longer be rolled back on its own.",

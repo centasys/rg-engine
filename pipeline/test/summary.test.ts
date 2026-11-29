@@ -37,6 +37,15 @@ describe("dry-run summary", () => {
     expect(ok).toContain("All 1 pull request(s) have approval");
     expect(ok).toContain("applies cleanly");
   });
+  it("does not look clean when a real run would be refused for separation of duties", () => {
+    const s = renderDryRunSummary({ ...report, evidence: [ev(1, A), ev(2, B)], order: [A, B], results: [], cumulative: { status: "clean" }, sodFailing: [2] });
+    expect(s).toContain("A real run would be refused");
+    expect(s).toContain("#2 has no approval from anyone except the person who started this run");
+    expect(s).toContain("| #2 | only the requester approved (separation of duties) |");
+    expect(s).toContain("| #1 | none |");
+    expect(s).toContain("1 of 2 pull request(s) need attention.");
+    expect(s).not.toContain("have approval and a linked work item");
+  });
   it("never includes PR titles", () => expect(text).not.toContain("TITLE-SHOULD-NOT-APPEAR"));
   it("escapes markup, pipes and line breaks in values it does include", () => {
     expect(md("a|b\n[x](y)<img src=x>`z`")).toBe("a\\|b \\[x\\]\\(y\\)\\<img src=x\\>\\`z\\`");

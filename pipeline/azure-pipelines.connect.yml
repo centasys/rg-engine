@@ -2,7 +2,7 @@
 #
 # Before the first run:
 #  1. Create the identity-proof service connection (Azure Resource Manager, workload identity
-#     federation, an app registration with NO Azure permissions) and put its NAME below.
+#     federation, an app registration whose only permission is to read the subscription's own record: docs/04 section 11) and put its NAME below.
 #  2. Edit this pipeline in Azure DevOps -> Variables -> New variable: name RG_ACTIVATION_KEY, paste the
 #     activation key from your subscription page, tick "Keep this value secret".
 #  3. Run it once. After "OK: this organization is now connected", delete the RG_ACTIVATION_KEY variable.

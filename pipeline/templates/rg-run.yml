@@ -11,7 +11,7 @@
 #
 # TWO service connections (docs/04 section 11, Q-2):
 #  * identityServiceConnection: an Azure Resource Manager connection (workload identity federation)
-#    whose app registration has NO Azure permissions. Its token proves the organization to the
+#    whose app registration has no permission except reading the subscription's own record. Its token proves the organization to the
 #    licensing portal. Anyone who obtained that token could only sign in as an identity that can do nothing.
 #  * signingServiceConnection: the identity that may sign on ONE Key Vault key and write ONE evidence
 #    container. Its token is NEVER sent to the portal.
@@ -34,19 +34,19 @@ parameters:
     type: string
   - name: baseBranch
     type: string
-    default: ''
+    default: '-'
   - name: prIds
     type: string
-    default: ''
+    default: '-'
   - name: version
     type: string
-    default: ''
+    default: '-'
   - name: releasePrId
     type: string
-    default: ''
+    default: '-'
   - name: overrides
     type: string
-    default: ''
+    default: '-'
   - name: overridePolicy
     type: string
     default: deny

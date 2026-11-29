@@ -34,6 +34,8 @@ const result = await build({
   format: "esm",
   target: "node20",
   outfile: join(out, "cli.js"),
+  // The manifest records which engine produced it, so the package version is baked in at build time.
+  define: { __RG_ENGINE_VERSION__: JSON.stringify(version) },
   metafile: true,
   logLevel: "warning",
   // Some bundled CommonJS code asks for require(); give the ESM output one.

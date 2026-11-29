@@ -49,4 +49,12 @@ describe("C5: paging", () => {
   it("detects a repeating continuation token", async () => {
     await expect(collectPages(async () => ({ items: [1], next: "same" }))).rejects.toThrow(/loop/);
   });
+  it("reads \"-\" as not set for every optional field (Azure DevOps will not accept an empty runtime parameter)", () => {
+    const i = parseInputs({ RG_MODE: "DRYRUN", RG_SOURCE_BRANCH: "dev", RG_TARGET_BRANCH: "release/v1", RG_BASE_BRANCH: "-", RG_PR_IDS: "4,5", RG_VERSION: "-", RG_RELEASE_PR_ID: "-", RG_OVERRIDES: "-" });
+    expect(i).toMatchObject({ baseBranch: "release/v1", prIds: [4, 5], overrides: [] });
+    expect(i.version).toBeUndefined();
+    expect(i.releasePrId).toBeUndefined();
+    expect(() => parseInputs({ RG_MODE: "TAG", RG_SOURCE_BRANCH: "dev", RG_TARGET_BRANCH: "r", RG_VERSION: "-", RG_RELEASE_PR_ID: "7" })).toThrow(/RG_VERSION is required/);
+    expect(() => parseInputs({ RG_MODE: "DRYRUN", RG_SOURCE_BRANCH: "dev", RG_TARGET_BRANCH: "r", RG_PR_IDS: "-" })).toThrow(/no PRs selected/);
+  });
 });

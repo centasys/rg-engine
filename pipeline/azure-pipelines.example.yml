@@ -16,19 +16,19 @@ parameters:
     type: string
   - name: baseBranch
     type: string
-    default: ''
+    default: '-'
   - name: prIds
     type: string
-    default: ''
+    default: '-'
   - name: version
     type: string
-    default: ''
+    default: '-'
   - name: releasePrId
     type: string
-    default: ''
+    default: '-'
   - name: overrides
     type: string
-    default: ''
+    default: '-'
 
 # Customer-specific engine settings. Admin-controlled: defined here, in the protected file, and not
 # settable at queue time. Replace every placeholder; the engine refuses to run BUNDLE until they are real.
@@ -57,7 +57,7 @@ steps:
       # Admin-controlled, NOT runtime parameters above.
       engineVersion: '0.1.0'
       overridePolicy: deny
-      # A connection whose app registration holds NO Azure permissions: its token proves the organization to the portal.
+      # A connection whose app registration holds no permission except reading the subscription's own record: its token proves the organization to the portal.
       identityServiceConnection: ''
       # The identity allowed to sign on one Key Vault key and write one evidence container.
       signingServiceConnection: ''
