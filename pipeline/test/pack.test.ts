@@ -10,9 +10,16 @@ describe("engine package", () => {
     expect(run().status).toBe(2);
   });
   it("refuses to package without licence text unless explicitly asked (D-10: no publishing before legal review)", () => {
-    const r = run("--version", "0.1.0");
+    const r = run("--version", "0.1.0", "--license", "no-such-licence.md");
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/legal review/);
+  });
+  it("packages with the real licence text, which has no counsel placeholder left", () => {
+    const text = readFileSync(new URL("../LICENSE.md", import.meta.url), "utf8");
+    expect(text).not.toMatch(/\[[A-Z][A-Z0-9 ,.:;'&/()-]{3,}\]/);
+    const r = run("--version", "0.1.0");
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(new URL("../pack/package.json", import.meta.url), "utf8")).license).toBe("SEE LICENSE IN LICENSE.md");
   });
   it("refuses a repository URL that is not a plain GitHub repository", () => {
     expect(run("--version", "0.1.0", "--repository", "https://evil.example.com/x/y", "--allow-missing-license").status).toBe(2);

@@ -51,8 +51,10 @@ if (bad.length > 0) {
 }
 
 let license = "UNLICENSED";
-if (existsSync("LICENSE.md")) {
-  cpSync("LICENSE.md", join(out, "LICENSE.md"));
+const licenseFlag = argv.indexOf("--license");
+const licenseFile = licenseFlag >= 0 && argv[licenseFlag + 1] ? argv[licenseFlag + 1] : "LICENSE.md";
+if (existsSync(licenseFile)) {
+  cpSync(licenseFile, join(out, "LICENSE.md"));
   license = "SEE LICENSE IN LICENSE.md";
 } else if (!argv.includes("--allow-missing-license")) {
   console.error("pipeline/LICENSE.md is missing: the terms need legal review first (decision D-10). For a sandbox-only tarball pass --allow-missing-license.");
